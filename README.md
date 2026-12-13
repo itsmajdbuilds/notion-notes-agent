@@ -2,7 +2,7 @@
 
 **An AI agent that answers questions from your Notion notes and cites the pages it used.**
 
-Built with a hand-written agent loop on the Claude API (no agent framework), using two read-only Notion tools.
+Built with a hand-written agent loop on the Claude API (no agent framework), using two read-only Notion tools. Use it from a **web UI** or the terminal.
 
 ```
 > what's the difference between a workflow and an agent?
@@ -35,6 +35,8 @@ Sources: [10. Agents (preview)](https://app.notion.com/p/...)
 |---|---|
 | [`src/agent.js`](src/agent.js) | The **agent loop**: call Claude → run the tools it asks for → send the results back → repeat until it answers, capped at 15 steps. |
 | [`src/notion-tools.js`](src/notion-tools.js) | Tool **definitions** (what the model sees) and **implementations** (Notion API calls). Inputs are validated because model output is untrusted. |
+| [`src/server.js`](src/server.js) | Local web server: streams agent events to the browser as JSON lines. No extra dependencies. |
+| [`public/index.html`](public/index.html) | The chat UI: streaming answers, live tool steps ("Searching notes for …"), cited sources, token usage. |
 | [`src/index.js`](src/index.js) | The terminal chat, with streaming output. |
 
 **Model plans, code acts.** The model never touches Notion directly. It only *asks* for a tool. The code checks the input, runs the function and returns the result.
@@ -57,7 +59,8 @@ You need Node 20+, a Notion workspace and a Claude API key.
 4. Install and start it:
    ```
    npm install
-   npm start                                    # chat
+   npm run ui                                   # web UI at http://localhost:3000
+   npm start                                    # terminal chat
    npm start -- "summarize my embeddings notes" # one question
    npm start -- --verbose                       # show token usage per step
    ```

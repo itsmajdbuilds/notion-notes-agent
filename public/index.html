@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notion Notes Agent</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#fbfbfa, #191919);
+    --panel: light-dark(#ffffff, #202020);
+    --text: light-dark(#37352f, #e6e6e4);
+    --muted: light-dark(#787774, #9b9a97);
+    --border: light-dark(#e9e9e7, #2f2f2f);
+    --user-bg: light-dark(#f1f1ef, #2a2a2a);
+    --accent: light-dark(#2383e2, #529cca);
+    --error: light-dark(#c4332b, #ff7369);
+    --code-bg: light-dark(#f2f1ee, #2b2b2b);
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    height: 100dvh;
+  }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0.75rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 1rem; margin: 0; font-weight: 600; }
+  header h1 span { color: var(--muted); font-weight: 400; }
+  button {
+    font: inherit; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--text);
+    padding: 0.35rem 0.8rem;
+  }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  main { overflow-y: auto; }
+  #log {
+    max-width: 46rem; margin: 0 auto; padding: 1.5rem 1.25rem 2rem;
+    display: flex; flex-direction: column; gap: 1.5rem;
+  }
+
+  .empty { text-align: center; color: var(--muted); margin-top: 12vh; }
+  .empty h2 { color: var(--text); font-size: 1.4rem; margin: 0 0 0.25rem; }
+  .suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 1.5rem; }
+  .suggestions button { border-radius: 999px; color: var(--muted); }
+
+  .msg.user {
+    align-self: flex-end; max-width: 85%;
+    background: var(--user-bg); padding: 0.5rem 0.9rem; border-radius: 12px;
+    white-space: pre-wrap;
+  }
+  .msg.agent { align-self: stretch; }
+  .msg.agent > :first-child { margin-top: 0; }
+  .msg.agent > :last-child { margin-bottom: 0; }
+  .msg a { color: var(--accent); }
+  .msg code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+  .msg pre { background: var(--code-bg); padding: 0.75rem; border-radius: 6px; overflow-x: auto; }
+  .msg pre code { background: none; padding: 0; }
+  .msg blockquote { margin: 0.5rem 0; padding-left: 0.9rem; border-left: 3px solid var(--border); color: var(--muted); }
+  .msg h3, .msg h4 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+
+  .step {
+    display: flex; align-items: center; gap: 0.5rem;
+    color: var(--muted); font-size: 0.85rem; margin: 0.25rem 0;
+  }
+  .step::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: none; }
+  .step.active::before { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .step.active::before { animation: none; } }
+  .thinking { color: var(--muted); font-size: 0.9rem; }
+  .error { color: var(--error); font-size: 0.9rem; }
+  .usage { color: var(--muted); font-size: 0.75rem; margin-top: 0.5rem; font-variant-numeric: tabular-nums; }
+
+  footer { border-top: 1px solid var(--border); background: var(--bg); }
+  form {
+    max-width: 46rem; margin: 0 auto; padding: 0.9rem 1.25rem 1.1rem;
+    display: flex; gap: 0.5rem; align-items: flex-end;
+  }
+  textarea {
+    flex: 1; font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.55rem 0.75rem; resize: none;
+    width: 100%; /* stable width, so only the height grows */
+    field-sizing: content; /* grows with its text where supported; fixed height elsewhere */
+    min-block-size: 2.6rem;
+    max-block-size: 10lh;
+  }
+  textarea:focus-visible { outline: none; border-color: var(--accent); }
+  form button[type="submit"] { background: var(--accent); border-color: var(--accent); color: white; height: 2.6rem; }
+  .hint { color: var(--muted); font-size: 0.75rem; text-align: center; padding-bottom: 0.6rem; margin: -0.4rem 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Notion Notes Agent <span>· answers from your notes</span></h1>
+  <button type="button" id="new-chat">New chat</button>
+</header>
+
+<main id="scroller">
+  <div id="log" aria-label="Conversation">
+    <div class="empty" id="empty">
+      <h2>Ask about your notes</h2>
+      <p>The agent searches your Notion pages, reads the relevant ones, and cites its sources.</p>
+      <div class="suggestions">
+        <button type="button">What topics do my notes cover?</button>
+        <button type="button">Summarize my most recently edited page</button>
+        <button type="button">What's the difference between a workflow and an agent?</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <form id="chat-form">
+    <label for="question" class="visually-hidden">Your question</label>
+    <textarea id="question" rows="1" placeholder="Ask a question about your notes…" required></textarea>
+    <button type="submit" id="send">Send</button>
+  </form>
+  <p class="hint">Enter to send · Shift+Enter for a new line</p>
+</footer>
+
+<div class="visually-hidden" role="status" aria-live="polite" id="status"></div>
+
+<script type="module">
+const $ = (sel) => document.querySelector(sel);
+const log = $("#log"), scroller = $("#scroller"), form = $("#chat-form"),
+      input = $("#question"), send = $("#send"), status = $("#status");
+
+let session = crypto.randomUUID();
+let busy = false;
+
+// ---------- Minimal, safe markdown rendering ----------
+// Everything is HTML-escaped first; only a known set of markdown is turned
+// back into tags, and links must be http(s). Note content can't inject HTML.
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function inline(text) {
+  const codes = [];
+  let s = esc(text).replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  s = s
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>")
+    .replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
+}
+
+function markdown(src) {
+  const lines = src.replace(/\r/g, "").split("\n");
+  const out = [];
+  let para = [], list = null;
+  const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`); para = []; };
+  const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; };
+  const flush = () => { flushPara(); flushList(); };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      flush();
+      const code = [];
+      while (++i < lines.length && !lines[i].startsWith("```")) code.push(lines[i]);
+      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+      continue;
+    }
+    let m;
+    if (!line.trim()) { flush(); continue; }
+    if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); out.push(`<h${m[1].length < 3 ? 3 : 4}>${inline(m[2])}</h${m[1].length < 3 ? 3 : 4}>`); continue; }
+    if ((m = line.match(/^>\s?(.*)/))) { flush(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); continue; }
+    if ((m = line.match(/^\s*([-*+]|\d+\.)\s+(.*)/))) {
+      flushPara();
+      const tag = /\d/.test(m[1]) ? "ol" : "ul";
+      if (list?.tag !== tag) { flushList(); list = { tag, items: [] }; }
+      list.items.push(m[2]);
+      continue;
+    }
+    flushList();
+    para.push(line.trim());
+  }
+  flush();
+  return out.join("");
+}
+
+// ---------- Conversation rendering ----------
+const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
+
+function addUserMessage(text) {
+  $("#empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg user";
+  el.textContent = text;
+  log.append(el);
+  scrollDown();
+}
+
+function describeTool(name, input) {
+  if (name === "search_notes") return input?.query ? `Searching notes for “${input.query}”` : "Listing recent pages";
+  if (name === "read_page") return input?.offset ? "Reading more of a page" : "Reading a page";
+  return `Running ${name}`;
+}
+
+// One agent answer = an ordered list of parts: text blocks and tool steps.
+function createAgentMessage() {
+  const el = document.createElement("div");
+  el.className = "msg agent";
+  el.innerHTML = '<p class="thinking">Thinking…</p>';
+  log.append(el);
+  scrollDown();
+
+  const parts = [];
+  const usage = { input: 0, cached: 0, output: 0 };
+  let frame = 0;
+
+  const render = () => {
+    frame = 0;
+    const stick = nearBottom();
+    el.innerHTML = parts.map((p) => {
+      if (p.kind === "text") return markdown(p.text);
+      if (p.kind === "step") return `<div class="step${p.active ? " active" : ""}">${esc(p.label)}</div>`;
+      return `<p class="error">${esc(p.text)}</p>`;
+    }).join("") || '<p class="thinking">Thinking…</p>';
+    if (usage.output) {
+      const u = document.createElement("div");
+      u.className = "usage";
+      u.textContent = `tokens · in ${usage.input.toLocaleString()} · cached ${usage.cached.toLocaleString()} · out ${usage.output.toLocaleString()}`;
+      el.append(u);
+    }
+    if (stick) scrollDown();
+  };
+  const schedule = () => { frame ||= requestAnimationFrame(render); };
+  const settleSteps = () => parts.forEach((p) => { if (p.kind === "step") p.active = false; });
+
+  return {
+    handle(e) {
+      if (e.type === "text") {
+        settleSteps();
+        const last = parts.at(-1);
+        if (last?.kind === "text") last.text += e.delta;
+        else parts.push({ kind: "text", text: e.delta });
+      } else if (e.type === "tool") {
+        const label = describeTool(e.name, e.input);
+        parts.push({ kind: "step", label, active: true });
+        status.textContent = label;
+      } else if (e.type === "usage") {
+        usage.input += e.usage.input_tokens ?? 0;
+        usage.cached += e.usage.cache_read_input_tokens ?? 0;
+        usage.output += e.usage.output_tokens ?? 0;
+      } else if (e.type === "error") {
+        parts.push({ kind: "error", text: e.message });
+      } else if (e.type === "reset") {
+        parts.push({ kind: "error", text: "The conversation was reset, so the next question starts fresh." });
+      }
+      schedule();
+    },
+    finish() {
+      settleSteps();
+      cancelAnimationFrame(frame);
+      render();
+    },
+  };
+}
+
+// ---------- Talking to the server ----------
+async function askQuestion(question) {
+  busy = true;
+  send.disabled = true;
+  addUserMessage(question);
+  const msg = createAgentMessage();
+  status.textContent = "Working on your answer…";
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session, question }),
+    });
+    if (!res.ok) throw new Error((await res.text()) || `Server error ${res.status}`);
+
+    // The answer arrives as JSON lines; a line can be split across chunks.
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) if (line.trim()) msg.handle(JSON.parse(line));
+    }
+    status.textContent = "Answer ready.";
+  } catch (err) {
+    msg.handle({ type: "error", message: err.message.includes("fetch") ? "Can't reach the server. Is `npm run ui` still running?" : err.message });
+    status.textContent = "Something went wrong.";
+  } finally {
+    msg.finish();
+    busy = false;
+    send.disabled = false;
+    input.focus();
+  }
+}
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const question = input.value.trim();
+  if (!question || busy) return;
+  input.value = "";
+  askQuestion(question);
+});
+
+// Enter sends, Shift+Enter adds a line. Skip Enter while an IME is composing
+// (Japanese, Chinese, Korean input), or half-typed text would be sent.
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;
+    form.requestSubmit();
+  }
+});
+
+log.addEventListener("click", (e) => {
+  const chip = e.target.closest(".suggestions button");
+  if (chip && !busy) askQuestion(chip.textContent);
+});
+
+$("#new-chat").addEventListener("click", async () => {
+  if (busy) return;
+  // Free the old conversation on the server (keepalive lets it finish during the reload).
+  await fetch("/api/new", {
+    method: "POST", keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session }),
+  }).catch(() => {});
+  location.reload();
+});
+
+input.focus();
+</script>
+</body>
+</html>
